@@ -242,6 +242,9 @@ Here we have 2 options:
 - A `Full Version`: (60 attackers, 11 servers, 2 client types and all dependencies); or
 - A `Reduced Version`: (7 attackers, 3 servers and dependencies).
 
+>[!NOTE]
+>The counts above follow the code of this version and are the ones to check: `servers.sh` starts 11 target servers (`http-server`, `ssh-server`, `smb-server`, `mqtt-broker`, `coap-server`, `xrce-dds-agent`, `zenoh-router`, `telnet-server`, `ssl-heartbleed`, `dhcp-server`, `cdp-listener`) and `docker/build-images.sh` builds 2 benign client types (`client-random`, `client-super`). The paper reports slightly different totals for servers and clients; where they differ, this list is the authoritative one for the artifact.
+
 #### \*\* Full Version Installation \*\*
 
 To evaluate all claims, it is necessary to install this full version.
