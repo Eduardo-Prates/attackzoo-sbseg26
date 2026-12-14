@@ -50,6 +50,8 @@ pcaps_found="0"
 missing_combos="0"
 reports_status="no"
 report_status="no"
+l0_packets=""
+l1_packets=""
 result="FAILED"
 
 csv_count() {
@@ -90,6 +92,14 @@ configure_mode() {
             EXPECTED_LEVELS="${ATTACKZOO_EXPECTED_LEVELS:-${MINI_LEVELS}}"
             EXPECTED_RUNS="${ATTACKZOO_EXPECTED_RUNS:-$(runs_csv "${MINI_RUN_COUNT}")}"
             ;;
+        figshare-stream|stream|figshare-lite|lite)
+            CLAIM3_MODE="figshare-stream"
+            SUMMARY_TITLE="Published Figshare datasets (streamed, no extraction)"
+            REPORT_NAME="${ATTACKZOO_CLAIM3_REPORT:-claim3_figshare_stream}"
+            EXPECTED_ATTACKS="${ATTACKZOO_EXPECTED_ATTACKS:-60}"
+            EXPECTED_LEVELS="${ATTACKZOO_EXPECTED_LEVELS:-L0,L1,L2,L3}"
+            EXPECTED_RUNS="${ATTACKZOO_EXPECTED_RUNS:-run01,run02,run03,run04,run05}"
+            ;;
         figshare|full)
             CLAIM3_MODE="figshare"
             SUMMARY_TITLE="Published Figshare datasets"
@@ -100,7 +110,7 @@ configure_mode() {
             ;;
         *)
             printf '[ERROR] Unsupported Claim 3 mode: %s\n' "${CLAIM3_MODE}" >&2
-            printf 'Use ATTACKZOO_CLAIM3_MODE=mini or ATTACKZOO_CLAIM3_MODE=figshare.\n' >&2
+            printf 'Use ATTACKZOO_CLAIM3_MODE=mini, figshare-stream or figshare.\n' >&2
             exit 2
             ;;
     esac
@@ -115,7 +125,7 @@ print_summary() {
     printf '%s\n' "${LINE}"
     printf 'Claim 3 — %s\n' "${SUMMARY_TITLE:-not configured}"
     printf 'Mode                : %s\n' "${CLAIM3_MODE}"
-    if [[ "${CLAIM3_MODE}" == "figshare" ]]; then
+    if [[ "${CLAIM3_MODE}" == figshare* ]]; then
         printf 'DOI Figshare        : %s\n' "${FIGSHARE_DOI}"
         printf 'Compressed archive  : %s\n' "${archive_name:-not resolved}"
     else
@@ -133,7 +143,15 @@ print_summary() {
         printf ' (%s generated locally)' "${pcaps_found}"
     fi
     printf '\n'
-    printf 'Campaign reports    : %s\n' "${reports_status}"
+    if [[ "${CLAIM3_MODE}" == "mini" && -n "${l1_packets}" ]]; then
+        printf 'PCAP packets L0/L1  : %s / %s (L1 includes the attack)\n' "${l0_packets}" "${l1_packets}"
+    fi
+    if [[ "${CLAIM3_MODE}" == "figshare-stream" ]]; then
+        printf 'Archive MD5         : %s\n' "${reports_status}"
+        printf 'Disk used           : none for the archive (streamed, not extracted)\n'
+    else
+        printf 'Campaign reports    : %s\n' "${reports_status}"
+    fi
     printf 'Manifest            : %s\n' "${report_status}"
     printf 'Expected result     : %s attacks / %s dataset CSVs / manifest OK → %s\n' "${EXPECTED_ATTACKS}" "${EXPECTED_DATASETS}" "${result}"
     printf '%s\n' "${LINE}"
@@ -315,6 +333,100 @@ prepare_figshare_campaign() {
     extract_archive_if_needed
 }
 
+docker_bridge_iface() {
+    # Host interface of the Docker bridge network a container is attached to:
+    # docker0 for the default "bridge" network, br-<id> for user networks.
+    local container="$1"
+    local network
+    local iface
+    network="$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "${container}" 2>/dev/null | awk '{print $1}')"
+    network="${network:-bridge}"
+    iface="$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "${network}" 2>/dev/null || true)"
+    if [[ -z "${iface}" || "${iface}" == "<no value>" ]]; then
+        if [[ "${network}" == "bridge" ]]; then
+            iface="docker0"
+        else
+            iface="br-$(docker network inspect -f '{{.Id}}' "${network}" 2>/dev/null | cut -c1-12)"
+        fi
+    fi
+    printf '%s' "${iface}"
+}
+
+pcap_packet_count() {
+    local pcap="$1"
+    tcpdump -nn -r "${pcap}" 2>/dev/null | wc -l | tr -d ' '
+}
+
+check_mini_attack_traffic() {
+    # L0 is the baseline (probes only); L1 adds the attack. The attack must be
+    # visible in the capture, so L1 must carry clearly more packets than L0.
+    local l0_pcap
+    local l1_pcap
+    l0_pcap="$(find "${campaign_dir}" -type f -name "*-L0-run01.pcap" | head -n 1)"
+    l1_pcap="$(find "${campaign_dir}" -type f -name "*-L1-run01.pcap" | head -n 1)"
+    if [[ -z "${l0_pcap}" || -z "${l1_pcap}" ]]; then
+        fail "L0/L1 PCAPs were not found under ${campaign_dir}."
+    fi
+    l0_packets="$(pcap_packet_count "${l0_pcap}")"
+    l1_packets="$(pcap_packet_count "${l1_pcap}")"
+    if (( l1_packets <= l0_packets )); then
+        fail "The L1 PCAP (${l1_packets} packets) does not contain more traffic than the L0 baseline (${l0_packets} packets): attack traffic was not captured. Check ATTACKZOO_CLAIM3_MINI_IFACE."
+    fi
+}
+
+stream_figshare_campaign() {
+    # Validate the published archive by streaming it: MD5 of the compressed
+    # file, the 60 x 4 x 5 dataset matrix and every CSV header, without
+    # extracting the ~225 GB of CSVs. Needs no free disk for the archive when
+    # it is streamed from Figshare (only time and bandwidth for 16.9 GB).
+    local source
+    local stream_rc
+
+    require_command python3
+    resolve_figshare_metadata
+    campaign_dir="(streamed) ${archive_name}"
+
+    if [[ -n "${ATTACKZOO_FIGSHARE_ARCHIVE:-}" ]]; then
+        source="${ATTACKZOO_FIGSHARE_ARCHIVE}"
+    elif [[ -f "${DATA_DIR}/${archive_name}" ]]; then
+        source="${DATA_DIR}/${archive_name}"
+    else
+        if [[ "${ATTACKZOO_CONFIRM_LARGE_DOWNLOAD:-0}" != "1" ]]; then
+            fail "This mode streams the 16.9 GB archive from Figshare (nothing is extracted). Run it with ATTACKZOO_CONFIRM_LARGE_DOWNLOAD=1, or set ATTACKZOO_FIGSHARE_ARCHIVE to a local copy."
+        fi
+        source="${download_url}"
+    fi
+    printf '[INFO] Streaming %s (no extraction)...\n' "${source}"
+
+    mkdir -p "${REPORT_DIR}"
+    set +e
+    mapfile -t metrics < <(
+        python3 contrib/scripts/figshare_stream_validate.py \
+            --source "${source}" \
+            --md5 "${archive_md5}" \
+            --report-dir "${REPORT_DIR}" \
+            --expected-attacks "${EXPECTED_ATTACKS}" \
+            --levels "${EXPECTED_LEVELS}" \
+            --runs "${EXPECTED_RUNS}" \
+            --sample-attack "${ATTACKZOO_CLAIM3_SAMPLE_ATTACK:-}" \
+            --sample-dir "${DATA_DIR}/sample"
+    )
+    stream_rc=$?
+    set -e
+    [[ "${#metrics[@]}" -ge 7 ]] || fail "Streaming validation did not finish (exit code ${stream_rc})."
+    attacks_done="${metrics[0]}"
+    datasets_done="${metrics[1]}"
+    datasets_ok="${metrics[2]}"
+    pcaps_found="${metrics[3]}"
+    missing_combos="${metrics[4]}"
+    reports_status="${metrics[5]}"
+    if [[ -f "${metrics[6]}" ]]; then
+        report_status="${metrics[6]}"
+    fi
+    [[ "${reports_status}" == "yes" ]] || fail "MD5 verification of the streamed archive failed. See ${REPORT_DIR}/manifest.json."
+    reports_status="verified (${archive_md5})"
+}
+
 prepare_mini_campaign() {
     local http_ip
     local experiment_rc
@@ -344,6 +456,16 @@ prepare_mini_campaign() {
     http_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' server-http-server)"
     [[ -n "${http_ip}" ]] || fail "Could not resolve the server-http-server container IP address."
 
+    # The attack container reaches the server at <container-ip>:80 over the
+    # Docker bridge, never over loopback. Capture on that bridge, filtered by
+    # the server IP:port, so the PCAP holds both the probe traffic (forwarded
+    # from 127.0.0.1:8080 to the container) and the attack traffic.
+    capture_iface="${ATTACKZOO_CLAIM3_MINI_IFACE:-$(docker_bridge_iface server-http-server)}"
+    capture_bpf="${ATTACKZOO_CLAIM3_MINI_BPF:-host ${http_ip} and tcp port 80}"
+    ip link show "${capture_iface}" >/dev/null 2>&1 || \
+        fail "Capture interface ${capture_iface} was not found. Set ATTACKZOO_CLAIM3_MINI_IFACE to the Docker bridge (for example docker0)."
+    printf '[INFO] Capturing on %s with filter: %s\n' "${capture_iface}" "${capture_bpf}"
+
     campaign_dir="experiments/${MINI_OUT}"
     rm -rf "${campaign_dir}"
     python3 attackzoo.py stop "${MINI_ATTACK_ID}" >/dev/null 2>&1 || true
@@ -365,8 +487,8 @@ prepare_mini_campaign() {
             --http-url "http://127.0.0.1:8080/" \
             --host "${http_ip}" \
             --port 80 \
-            --iface lo \
-            --bpf "tcp port 8080" \
+            --iface "${capture_iface}" \
+            --bpf "${capture_bpf}" \
             --extract-features \
             --build-dataset \
             --features-dir "${campaign_dir}/${MINI_ATTACK_ID}/features" \
@@ -501,19 +623,8 @@ PY
 }
 
 validate_metrics() {
-    if [[ "${CLAIM3_MODE}" == "figshare" ]]; then
-        if [[ "${datasets_done}" == "0" ]]; then
-            fail "No dataset CSVs were found under ${campaign_dir}."
-        fi
-        if [[ "${datasets_ok}" == "0" ]]; then
-            fail "No readable dataset CSV headers were found under ${campaign_dir}."
-        fi
-        if [[ "${report_status}" == "no" ]]; then
-            fail "Manifest was not generated under ${REPORT_DIR}."
-        fi
-        return
-    fi
-
+    # The same strict checks apply to every mode: the full expected matrix,
+    # every CSV header readable and no missing level/run combination.
     if [[ "${attacks_done}" != "${EXPECTED_ATTACKS}" ]]; then
         fail "Unexpected attack count in the dataset: ${attacks_done}."
     fi
@@ -543,10 +654,18 @@ case "${CLAIM3_MODE}" in
     figshare)
         prepare_figshare_campaign
         ;;
+    figshare-stream)
+        stream_figshare_campaign
+        ;;
 esac
 
-collect_metrics
+if [[ "${CLAIM3_MODE}" != "figshare-stream" ]]; then
+    collect_metrics
+fi
 validate_metrics
+if [[ "${CLAIM3_MODE}" == "mini" ]]; then
+    check_mini_attack_traffic
+fi
 
 result="OK"
 
@@ -555,7 +674,7 @@ case "${CLAIM3_MODE}" in
         print_summary
         tree experiments/claim3_mini
         ;;
-    figshare)
+    figshare|figshare-stream)
         print_summary
         ;;
 esac

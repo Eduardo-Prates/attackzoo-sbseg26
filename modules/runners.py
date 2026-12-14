@@ -57,6 +57,58 @@ def docker_rm_force(name_or_id: str) -> Dict[str, Any]:
         "returncode": rc,
     }
 
+_ALREADY_GONE_MARKERS = (
+    "no such container",
+    "already in progress",
+    "is not running",
+)
+
+
+def docker_stop_and_remove(name: str, timeout_s: float = 15.0, poll_s: float = 0.5) -> Dict[str, Any]:
+    """
+    Stop and remove a container, tolerating containers that already exited.
+
+    Attack containers run with ``--rm``. When the attack finishes on its own
+    (for example after ``duration_s``), Docker starts removing the container
+    while the CLI is also calling ``docker rm -f``; Docker then answers
+    "removal of container ... is already in progress". That is a successful
+    stop, not an error. This helper treats a missing container, or one that
+    Docker is already removing, as stopped once it disappears.
+
+    :param name: Container name.
+    :type name: str
+    :param timeout_s: Seconds to wait for an in-progress removal to finish.
+    :type timeout_s: float
+    :param poll_s: Polling interval in seconds.
+    :type poll_s: float
+    :return: Command execution details plus ``already_gone``.
+    :rtype: Dict[str, Any]
+    """
+    import time
+
+    if docker_container_id_by_name(name) is None:
+        return {"ok": True, "already_gone": True, "cmd": [], "stdout": "", "stderr": "", "returncode": 0}
+
+    result = docker_rm_force(name)
+    if result.get("ok"):
+        result["already_gone"] = False
+        return result
+
+    stderr = (result.get("stderr") or "").lower()
+    if not any(marker in stderr for marker in _ALREADY_GONE_MARKERS):
+        result["already_gone"] = False
+        return result
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if docker_container_id_by_name(name) is None:
+            result.update({"ok": True, "already_gone": True})
+            return result
+        time.sleep(poll_s)
+
+    result["already_gone"] = False
+    return result
+
 def docker_inspect(name_or_id: str) -> Optional[dict]:
     """
     Inspect a container.

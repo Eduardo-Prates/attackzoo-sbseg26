@@ -28,10 +28,11 @@ From the repository root:
 
 ```bash
 chmod +x setup.sh
+./setup.sh dependencies   # once: system packages, Python .venv, Docker
 ./setup.sh redux
 ```
 
-This installs the normal system and Python dependencies, installs Docker when needed, builds only the reduced Docker image set, and starts the reduced target servers.
+`./setup.sh dependencies` installs the system and Python dependencies and Docker when needed. `./setup.sh redux` does not install dependencies: it requires `./setup.sh dependencies` to have run once, then builds only the reduced Docker image set and starts the reduced target servers.
 
 If dependencies are already installed and only the Docker images need to be rebuilt, run:
 

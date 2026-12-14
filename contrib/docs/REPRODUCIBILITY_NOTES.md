@@ -24,11 +24,11 @@ The full campaign used five runs for each attack-level pair where supported. The
 The full raw campaign is intentionally not versioned in Git because it is too large. The published Figshare archive contains the generated datasets from that campaign, not the raw PCAP captures:
 
 - DOI: `10.6084/m9.figshare.33023765`
-- Archive: `attackzoo-full_campaign_5runs_4levels.tar.gz`
+- Archive: `all_5runs_4levels_datasets.tar.gz` (MD5 `54c8f4593588fcca878472b213d5e18b`, as published by Figshare)
 - Compressed size: `16.9 GB`
 - Expected extracted campaign: `60` attacks and `1200` dataset CSV files under `*/datasets/*.csv`
 
-`run_claim3.sh` supports two modes. The default `mini` mode runs a short local `dos_http_simple` campaign, generates PCAPs, Scapy features, dataset CSVs, reports, and writes `contrib/reports/claim3_mini_dataset/manifest.json`. The explicit `figshare` mode resolves the Figshare metadata through the public API, verifies the archive MD5 provided by Figshare, requires the extracted campaign to contain exactly `1200` generated dataset CSVs, validates the expected four levels and five runs per attack, and writes `contrib/reports/claim3_figshare_dataset/manifest.json`.
+`run_claim3.sh` supports three modes. The default `mini` mode runs a short local `dos_http_simple` campaign, generates PCAPs, Scapy features, dataset CSVs, reports, and writes `contrib/reports/claim3_mini_dataset/manifest.json`. The explicit `figshare` mode resolves the Figshare metadata through the public API, verifies the archive MD5 provided by Figshare, requires the extracted campaign to contain exactly `1200` generated dataset CSVs, validates the expected four levels and five runs per attack, and writes `contrib/reports/claim3_figshare_dataset/manifest.json`. The `figshare-stream` mode runs the same checks (MD5, exactly `1200` CSVs, `60` attacks, no missing level/run, readable headers) while streaming the archive, without extracting it, and writes `contrib/reports/claim3_figshare_stream/manifest.json`.
 
 ## Reduced Versus Complete Paths
 

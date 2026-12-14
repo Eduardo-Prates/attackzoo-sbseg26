@@ -17,7 +17,7 @@ from modules.attackzoo.reports.availability import generate_reports
 from modules.attackzoo.reports.server_stats import generate_server_stats_reports
 from modules.attackzoo.reports.stability import generate_reexecution_stability_reports
 from modules.registry import CATEGORIES
-from modules.runners import docker_available, docker_container_status, docker_logs, docker_rm_force, docker_run_detached
+from modules.runners import docker_available, docker_container_status, docker_logs, docker_rm_force, docker_run_detached, docker_stop_and_remove
 
 
 def cmd_status(_: argparse.Namespace) -> int:
@@ -294,8 +294,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             time.sleep(args.duration)
         except KeyboardInterrupt:
             print()
-        stop = docker_rm_force(spec.container_name)
+        stop = docker_stop_and_remove(spec.container_name)
         if stop.get("ok"):
+            if stop.get("already_gone"):
+                print(f"[INFO] Container already finished on its own: {spec.container_name}")
             print(f"[OK] Stopped: {spec.container_name}")
         else:
             print(f"[WARN] Stop failed: {stop.get('stderr', '')}", file=sys.stderr)
@@ -309,8 +311,10 @@ def cmd_stop(args: argparse.Namespace) -> int:
     if not spec:
         print(f"[ERROR] Unknown attack id: {args.attack_id}", file=sys.stderr)
         return 1
-    result = docker_rm_force(spec.container_name)
+    result = docker_stop_and_remove(spec.container_name)
     if result.get("ok"):
+        if result.get("already_gone"):
+            print(f"[INFO] Container was not running: {spec.container_name}")
         print(f"[OK] Stopped: {spec.container_name}")
         return 0
     else:

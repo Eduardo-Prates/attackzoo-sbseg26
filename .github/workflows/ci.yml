@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r requirements.txt
+
+      - name: Shell syntax
+        run: |
+          for f in *.sh docker/*.sh modules/*.sh; do bash -n "$f"; done
+
+      - name: Python compile
+        run: .venv/bin/python -m compileall -q attackzoo.py modules contrib/scripts contrib/checks
+
+      - name: Regression tests (no Docker)
+        run: .venv/bin/python -m unittest discover -s contrib/checks -v
+
+      - name: Claim 1 (attack catalog)
+        run: bash run_claim1.sh

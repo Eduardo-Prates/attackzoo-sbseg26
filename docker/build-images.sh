@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 PROFILE="${1:-full}"
 
+# Only this artifact's containers are removed before rebuilding: their names
+# start with "server-" or "attack-" (see servers.sh and each attack.yaml).
+# Other containers on the host are left untouched.
+
 case "${PROFILE}" in
     full)
         ;;
     redux)
-        if [ $( docker ps -a | grep -Ec '(server|attack)' ) -gt 0 ]; then
+        if [ $( docker ps -a --format '{{.Names}}' | grep -Ec '^(server|attack)-' ) -gt 0 ]; then
             while read -r CONTAINER; do
                 docker rm -f "${CONTAINER}"
-            done < <( docker ps -a | grep -E '(server|attack)' | awk '{print $1}' )
+            done < <( docker ps -a --format '{{.Names}}' | grep -E '^(server|attack)-' )
         fi
         LOCAL_IP=$( ip route get 9.9.9.9 | awk '{print $7; exit}' )
 
@@ -43,10 +47,10 @@ case "${PROFILE}" in
         ;;
 esac
 
-if [ $( docker ps -a | grep -Ec '(server|attack)' ) -gt 0 ]; then
+if [ $( docker ps -a --format '{{.Names}}' | grep -Ec '^(server|attack)-' ) -gt 0 ]; then
     while read -r CONTAINER; do
         docker rm -f "${CONTAINER}"
-    done < <( docker ps -a | grep -E '(server|attack)' | awk '{print $1}' )
+    done < <( docker ps -a --format '{{.Names}}' | grep -E '^(server|attack)-' )
 fi
 LOCAL_IP=$( ip route get 9.9.9.9 | awk '{print $7; exit}' )
 docker build --no-cache -t server-http-server -f servers/http-server/Dockerfile .

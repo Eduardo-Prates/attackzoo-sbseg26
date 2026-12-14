@@ -247,7 +247,7 @@ Here we have 2 options:
 To evaluate all claims, it is necessary to install this full version.
 
 >[!CAUTION]
-> This builds all server, attacker, and client images, starts target servers, and other elements. The first build depends on machine and network speed: on a machine similar to the one previously described as the test environment used by the authors, **reserve 15 to 30 minutes** because many Docker images and packages will be downloaded and compiled.
+> This builds all server, attacker, and client images, starts target servers, and other elements. The first build depends on machine and network speed: on a machine similar to the one previously described as the test environment used by the authors it takes 15 to 30 minutes, but on a 4 vCPU VM it can take **more than 60 minutes** (in one 4 vCPU run, only 5 of the 11 servers were built after 25 minutes), because many Docker images and packages are downloaded and compiled one after another. Claim 1, Claim 2 and the default `mini` mode of Claim 3 only need the reduced version below.
 
 ```bash
 ./setup.sh full
@@ -342,7 +342,7 @@ Expected result:
 [OK] Container started: <container_id>
 ```
 
-`dos_http_simple` is a one-shot attack: it sends a short burst of HTTP requests and exits on its own. To inspect active or previous attack containers:
+`dos_http_simple` is a finite attack: it sends `count` HTTP requests (default `200`, one every `delay_ms`, default `100` ms, so about 20 seconds with the default values) and then exits on its own; with the default `duration_s=0` there is no time limit besides `count`. Pass `--duration N` to cap the run at `N` seconds (the CLI waits, then stops and removes the container; if the attack already finished, the CLI still prints `[OK] Stopped: attack-dos-http-simple`), or stop it at any time with `python3 attackzoo.py stop dos_http_simple`. To inspect active or previous attack containers:
 
 ```bash
 python3 attackzoo.py ps
@@ -464,7 +464,16 @@ Quick local mini campaign, **default and recomended mode for evaluation purposes
 bash run_claim3.sh
 ```
 >[!TIP]
->This `mini` mode starts the HTTP server, runs a short `dos_http_simple` experiment for `L0,L1`, extracts Scapy features, builds datasets under `experiments/claim3_mini/dos_http_simple/datasets/`, generates local reports, and writes `contrib/reports/claim3_mini_dataset/manifest.json`. All process should finish under `1 minute`.
+>This `mini` mode starts the HTTP server, runs a short `dos_http_simple` experiment for `L0,L1`, extracts Scapy features, builds datasets under `experiments/claim3_mini/dos_http_simple/datasets/`, generates local reports, and writes `contrib/reports/claim3_mini_dataset/manifest.json`. The capture runs on the Docker bridge of the HTTP server (`docker0` by default, override with `ATTACKZOO_CLAIM3_MINI_IFACE`), filtered by the server IP and port 80, so the PCAPs contain both the availability probes and the attack traffic; the script fails if the `L1` PCAP does not carry more packets than the `L0` baseline. All process should finish under `1 minute`.
+
+Partial validation of the published Figshare archive that fits on a small disk (**recommended when there are not ~260 GB free**):
+
+```bash
+ATTACKZOO_CLAIM3_MODE=figshare-stream ATTACKZOO_CONFIRM_LARGE_DOWNLOAD=1 bash run_claim3.sh
+```
+
+>[!TIP]
+>The `figshare-stream` mode reads the archive `all_5runs_4levels_datasets.tar.gz` as a stream, straight from Figshare, without saving or extracting it: it checks the MD5 published by Figshare, the full `60 x 4 x 5` matrix (exactly `1200` dataset CSVs, no missing level/run) and reads the header of every CSV. It needs **no free disk for the archive** (only the manifest is written to `contrib/reports/claim3_figshare_stream/manifest.json`), but still transfers 16.9 GB, so the time depends on the network (typically 30 to 90 minutes). If the archive was already downloaded, set `ATTACKZOO_FIGSHARE_ARCHIVE=/path/to/all_5runs_4levels_datasets.tar.gz` (then ~17 GB of disk). To also keep the CSVs of one attack for inspection, add `ATTACKZOO_CLAIM3_SAMPLE_ATTACK=<attack_id>` (for example `bf_ssh`); they are written under `downloads/figshare/sample/`.
 
 Full validation when the archive must be downloaded (from Figshare):
 
@@ -483,7 +492,9 @@ ATTACKZOO_CLAIM3_MODE=figshare bash run_claim3.sh
 
 Flags used:
 
-- Mode selector: `ATTACKZOO_CLAIM3_MODE=mini` by default, or `ATTACKZOO_CLAIM3_MODE=figshare`.
+- Mode selector: `ATTACKZOO_CLAIM3_MODE=mini` by default, `ATTACKZOO_CLAIM3_MODE=figshare-stream` (no extraction), or `ATTACKZOO_CLAIM3_MODE=figshare` (full extraction).
+- Figshare-stream flags: `ATTACKZOO_CONFIRM_LARGE_DOWNLOAD`, `ATTACKZOO_FIGSHARE_ARCHIVE`, and `ATTACKZOO_CLAIM3_SAMPLE_ATTACK`.
+- Mini-mode capture flags: `ATTACKZOO_CLAIM3_MINI_IFACE` and `ATTACKZOO_CLAIM3_MINI_BPF`.
 - Mini-mode environment flags: `ATTACKZOO_PROFILE`, `ATTACKZOO_CLAIM3_MINI_OUT`, `ATTACKZOO_CLAIM3_MINI_LEVELS`, `ATTACKZOO_CLAIM3_MINI_RUNS`, `ATTACKZOO_CLAIM3_MINI_WARMUP`, `ATTACKZOO_CLAIM3_MINI_ATTACK`, and `ATTACKZOO_CLAIM3_MINI_COOLDOWN`.
 - Figshare-mode environment flags: `ATTACKZOO_CONFIRM_LARGE_DOWNLOAD`, `FIGSHARE_ARTICLE_ID`, `FIGSHARE_DOI`, `ATTACKZOO_FIGSHARE_DIR`, `ATTACKZOO_CLAIM3_CAMPAIGN_DIR`, and `ATTACKZOO_FIGSHARE_MIN_FREE_GB`.
 - Shared validation flags: `ATTACKZOO_CLAIM3_REPORT`, `ATTACKZOO_EXPECTED_ATTACKS`, `ATTACKZOO_EXPECTED_LEVELS`, and `ATTACKZOO_EXPECTED_RUNS`.
